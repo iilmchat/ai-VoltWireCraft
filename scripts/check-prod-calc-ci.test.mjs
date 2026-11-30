@@ -115,7 +115,9 @@ describe('prod-calc-build CI logic (E-1…E-4)', () => {
   });
 
   it('E2-02 build log upload is always() and cannot mask build failure', () => {
-    expect(workflow).toMatch(/if: always\(\)\s*\n\s*uses: actions\/upload-artifact@v4/);
+    expect(workflow).toMatch(
+      /if: always\(\)\s*\n\s*uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9/,
+    );
     expect(workflow).not.toContain('continue-on-error');
   });
 
