@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useI18n } from '../../i18n/index.js';
 import { effectiveScale } from '../../lib/geometry.js';
 import { useEditorStore } from '../../store/editorStore.js';
+import { useEditorSnapshot } from '../../hooks/useEditorSnapshot.js';
 
 /**
  * Панель калибровки масштаба: появляется после рисования отрезка.
@@ -11,7 +12,7 @@ import { useEditorStore } from '../../store/editorStore.js';
 export function ScaleCalibratorTool() {
     const { t } = useI18n();
     const scaleDraft = useEditorStore((state) => state.scaleDraft);
-    const scaleMetersPerPx = useEditorStore((state) => state.graph.floorPlan.scaleMetersPerPx);
+    const scaleMetersPerPx = useEditorSnapshot().graph.floorPlan.scaleMetersPerPx;
     const [lengthInput, setLengthInput] = useState('900');
     const [invalid, setInvalid] = useState(false);
 
@@ -39,7 +40,7 @@ export function ScaleCalibratorTool() {
     };
 
     return (
-        <div className="absolute left-4 top-4 w-72 rounded-lg border border-amber-500/60 bg-slate-900/95 p-4 shadow-xl">
+        <div className="tool-panel absolute left-4 top-4 w-72 rounded-lg border border-amber-500/60 bg-slate-900/95 p-4 shadow-xl">
             <h3 className="mb-2 text-sm font-semibold text-amber-300">{t('scale.title')}</h3>
             <p className="mb-3 text-xs text-slate-400">
                 {lengthPx.toFixed(1)} {t('common.px')} · ~{previewMm.toFixed(0)} {t('common.mm')}

@@ -22,7 +22,7 @@ export function RoomZoneTool() {
     }
 
     return (
-        <div className="absolute left-4 top-4 w-64 rounded-lg border border-sky-500/60 bg-slate-900/95 p-4 shadow-xl">
+        <div className="tool-panel absolute left-4 top-4 w-64 rounded-lg border border-sky-500/60 bg-slate-900/95 p-4 shadow-xl">
             <h3 className="mb-2 text-sm font-semibold text-sky-300">{t('tool.room')}</h3>
             <label className="mb-1 block text-xs text-slate-300" htmlFor="room-type">
                 {t('palette.roomType')}

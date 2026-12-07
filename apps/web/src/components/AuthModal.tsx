@@ -38,8 +38,8 @@ export function AuthModal({ open, onClose }: { open: boolean; onClose: () => voi
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4">
-            <section role="dialog" aria-modal="true" aria-label={t('auth.signIn')} className="w-full max-w-sm rounded-lg border border-slate-600 bg-slate-900 p-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4">
+            <section role="dialog" aria-modal="true" aria-label={t('auth.signIn')} className="w-full max-w-sm rounded-lg border border-outline bg-surface-container p-5 shadow-2xl">
                 <h2 className="mb-4 text-lg font-semibold text-sky-300">
                     {t(mode === 'signIn' ? 'auth.signIn' : 'auth.signUp')}
                 </h2>
@@ -51,7 +51,7 @@ export function AuthModal({ open, onClose }: { open: boolean; onClose: () => voi
                             aria-pressed={mode === value}
                             onClick={() => setMode(value)}
                             className={`rounded px-2 py-1 text-xs ${
-                                mode === value ? 'bg-sky-900/60 text-sky-200' : 'text-slate-400 hover:bg-slate-800'
+                                mode === value ? 'bg-sky-900/60 text-sky-200' : 'text-on-surface-variant hover:bg-surface-container-high'
                             }`}
                         >
                             {t(value === 'signIn' ? 'auth.signIn' : 'auth.signUp')}
@@ -60,20 +60,20 @@ export function AuthModal({ open, onClose }: { open: boolean; onClose: () => voi
                 </div>
                 {mode === 'signUp' && (
                     <label className="mb-3 block">
-                        <span className="mb-1 block text-xs text-slate-400">{t('auth.name')}</span>
+                        <span className="mb-1 block text-xs text-on-surface-variant">{t('auth.name')}</span>
                         <input value={name} onChange={(event) => setName(event.target.value)}
-                            className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1 text-sm" />
+                            className="w-full rounded border border-outline bg-surface-container-high px-2 py-1 text-sm" />
                     </label>
                 )}
                 <label className="mb-3 block">
-                    <span className="mb-1 block text-xs text-slate-400">{t('auth.email')}</span>
+                    <span className="mb-1 block text-xs text-on-surface-variant">{t('auth.email')}</span>
                     <input type="email" value={email} onChange={(event) => setEmail(event.target.value)}
-                        className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1 text-sm" />
+                        className="w-full rounded border border-outline bg-surface-container-high px-2 py-1 text-sm" />
                 </label>
                 <label className="mb-3 block">
-                    <span className="mb-1 block text-xs text-slate-400">{t('auth.password')}</span>
+                    <span className="mb-1 block text-xs text-on-surface-variant">{t('auth.password')}</span>
                     <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
-                        className="w-full rounded border border-slate-600 bg-slate-800 px-2 py-1 text-sm" />
+                        className="w-full rounded border border-outline bg-surface-container-high px-2 py-1 text-sm" />
                 </label>
                 {error !== null && <p role="alert" className="mb-2 text-xs text-rose-300">{error}</p>}
                 <div className="flex flex-wrap gap-2">
@@ -82,11 +82,11 @@ export function AuthModal({ open, onClose }: { open: boolean; onClose: () => voi
                         {t(mode === 'signIn' ? 'auth.submitLogin' : 'auth.submitRegister')}
                     </button>
                     <button type="button" onClick={onClose}
-                        className="rounded border border-slate-600 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800">
+                        className="rounded border border-outline px-3 py-1.5 text-xs text-on-surface-variant hover:bg-surface-container-high">
                         {t('auth.guest')}
                     </button>
                     <button type="button" onClick={onClose}
-                        className="rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-400 hover:bg-slate-800">
+                        className="rounded border border-outline-variant px-3 py-1.5 text-xs text-on-surface-variant hover:bg-surface-container-high">
                         {t('auth.close')}
                     </button>
                 </div>

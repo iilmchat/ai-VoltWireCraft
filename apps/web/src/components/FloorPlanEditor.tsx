@@ -2,7 +2,7 @@
 import type { GraphNode, RoomZone } from '@voltwirecraft/shared/graph.schema.js';
 import { Circle, Image as KonvaImage, Layer, Line, Stage, Text } from 'react-konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { useI18n } from '../i18n/index.js';
 import type { TranslationKey } from '../i18n/index.js';
@@ -17,7 +17,8 @@ import {
 } from '../lib/geometry.js';
 import type { ScreenPoint } from '../lib/geometry.js';
 import { getCanvasPalette, useResolvedTheme } from '../lib/theme.js';
-import { useEditorStore } from '../store/editorStore.js';
+import { useEditorSnapshot } from '../hooks/useEditorSnapshot.js';
+import { beginSessionGuard, useEditorStore } from '../store/editorStore.js';
 import type { UiDeviceKind } from '../store/editorStore.js';
 import { CableRouteTool } from './tools/CableRouteTool.js';
 import { UI_DEVICE_KINDS } from './tools/DevicePlacementTool.js';
@@ -57,12 +58,13 @@ export function FloorPlanEditor() {
     const palette = getCanvasPalette(useResolvedTheme());
     const containerRef = useRef<HTMLDivElement | null>(null);
     const panRef = useRef<{ x: number; y: number } | null>(null);
+    const pinchRef = useRef<{ distance: number; center: ScreenPoint } | null>(null);
     const drawingRef = useRef(false);
     const [size, setSize] = useState({ width: 960, height: 640 });
     const [cursor, setCursor] = useState<ScreenPoint | null>(null);
     const [spacePressed, setSpacePressed] = useState(false);
 
-    const graph = useEditorStore((state) => state.graph);
+    const { graph } = useEditorSnapshot();
     const viewport = useEditorStore((state) => state.viewport);
     const tool = useEditorStore((state) => state.tool);
     const armedDeviceKind = useEditorStore((state) => state.armedDeviceKind);
@@ -96,24 +98,24 @@ export function FloorPlanEditor() {
         return () => observer.disconnect();
     }, []);
 
-    // Восстановить растр подложки после импорта проекта.
+    // Восстановить растр подложки после импорта проекта (session-guarded).
     useEffect(() => {
+        const guard = beginSessionGuard();
         let cancelled = false;
-        const store = useEditorStore.getState();
         if (background !== null) {
             restoreBackgroundImageAsync(background)
                 .then((image) => {
                     if (!cancelled) {
-                        store.setBackgroundImage(image);
+                        guard.applyBackgroundImage(image);
                     }
                 })
                 .catch(() => {
-                    if (!cancelled) {
-                        store.setStatus('palette.backgroundError');
+                    if (!cancelled && guard.isCurrent()) {
+                        useEditorStore.getState().setStatus('palette.backgroundError');
                     }
                 });
         } else {
-            store.setBackgroundImage(null);
+            guard.applyBackgroundImage(null);
         }
         return () => {
             cancelled = true;
@@ -148,6 +150,27 @@ export function FloorPlanEditor() {
                 store.cancelCable();
             } else if (event.key === 'Delete' || event.key === 'Backspace') {
                 store.deleteSelected();
+            } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight'
+                || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                event.preventDefault();
+                const step = event.shiftKey ? 120 : 40;
+                const dx = event.key === 'ArrowLeft' ? step : event.key === 'ArrowRight' ? -step : 0;
+                const dy = event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0;
+                store.setViewport({ ...store.viewport, x: store.viewport.x + dx, y: store.viewport.y + dy });
+            } else if (event.key === '+' || event.key === '=' || event.key === '-'
+                || event.key === '_' || event.key === '0') {
+                event.preventDefault();
+                const element = containerRef.current;
+                const center = {
+                    x: (element?.clientWidth ?? 960) / 2,
+                    y: (element?.clientHeight ?? 640) / 2,
+                };
+                if (event.key === '0') {
+                    store.fitView(center.x * 2, center.y * 2);
+                } else {
+                    const factor = event.key === '+' || event.key === '=' ? 1.2 : 0.8;
+                    store.setViewport(zoomAtPoint(store.viewport, center, factor));
+                }
             }
         };
         const onKeyUp = (event: KeyboardEvent): void => {
@@ -250,6 +273,59 @@ export function FloorPlanEditor() {
         drawingRef.current = false;
     };
 
+    /** Один палец — панорама, два пальца — pinch (UI-07). */
+    const handleTouchStart = (event: KonvaEventObject<TouchEvent>): void => {
+        const touches = event.evt.touches;
+        if (touches.length === 2) {
+            const [a, b] = [touches[0], touches[1]];
+            if (a !== undefined && b !== undefined) {
+                pinchRef.current = {
+                    distance: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+                    center: { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 },
+                };
+                panRef.current = null;
+            }
+        } else if (touches.length === 1) {
+            const first = touches[0];
+            if (first !== undefined) {
+                panRef.current = { x: first.clientX, y: first.clientY };
+            }
+        }
+    };
+
+    const handleTouchMove = (event: KonvaEventObject<TouchEvent>): void => {
+        event.evt.preventDefault();
+        const store = useEditorStore.getState();
+        const touches = event.evt.touches;
+        if (touches.length === 2) {
+            const [a, b] = [touches[0], touches[1]];
+            if (a === undefined || b === undefined) {
+                return;
+            }
+            const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+            const center = { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+            const pinch = pinchRef.current;
+            if (pinch !== null && pinch.distance > 0) {
+                store.setViewport(zoomAtPoint(store.viewport, center, distance / pinch.distance));
+            }
+            pinchRef.current = { distance, center };
+        } else if (touches.length === 1) {
+            const first = touches[0];
+            const pan = panRef.current;
+            if (first !== undefined && pan !== null) {
+                const dx = first.clientX - pan.x;
+                const dy = first.clientY - pan.y;
+                panRef.current = { x: first.clientX, y: first.clientY };
+                store.setViewport({ ...store.viewport, x: store.viewport.x + dx, y: store.viewport.y + dy });
+            }
+        }
+    };
+
+    const handleTouchEnd = (): void => {
+        panRef.current = null;
+        pinchRef.current = null;
+    };
+
     const handleDoubleClick = (): void => {
         const store = useEditorStore.getState();
         if (store.tool === 'room') {
@@ -300,7 +376,14 @@ export function FloorPlanEditor() {
             <div
                 ref={containerRef}
                 data-editor-container
-                className="h-full w-full"
+                className="h-full w-full outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                role="region"
+                tabIndex={0}
+                aria-label={t('canvas.instructions')}
+                data-viewport-x={viewport.x}
+                data-viewport-y={viewport.y}
+                data-viewport-scale={viewport.scale}
+                style={{ touchAction: 'none' }}
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={handleDrop}
             >
@@ -312,6 +395,10 @@ export function FloorPlanEditor() {
                     scaleX={viewport.scale}
                     scaleY={viewport.scale}
                     onWheel={handleWheel}
+                    onTouchStart={handleTouchStart}
+                    onTouchMove={handleTouchMove}
+                    onTouchEnd={handleTouchEnd}
+                    onTouchCancel={handleTouchEnd}
                     onMouseDown={handleMouseDown}
                     onMouseMove={handleMouseMove}
                     onMouseUp={handleMouseUp}
@@ -345,7 +432,7 @@ export function FloorPlanEditor() {
                             const points = room.polygon.map((point) => metersToPx(point, scale));
                             const centroid = polygonCentroid(points);
                             return (
-                                <>
+                                <Fragment key={room.id}>
                                     <Line
                                         key={`${room.id}-fill`}
                                         points={flattenPoints(points)}
@@ -367,7 +454,7 @@ export function FloorPlanEditor() {
                                         fill={palette.onSurface}
                                         listening={false}
                                     />
-                                </>
+                                </Fragment>
                             );
                         })}
                     </Layer>

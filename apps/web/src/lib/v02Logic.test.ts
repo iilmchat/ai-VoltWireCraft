@@ -10,7 +10,7 @@ import {
     phaseForSlot,
     ratingLabel,
 } from './panelModules.js';
-import { useEditorStore } from '../store/editorStore.js';
+import { beginSessionGuard, useEditorStore } from '../store/editorStore.js';
 import { useUiStore } from '../store/uiStore.js';
 
 /**
@@ -99,7 +99,7 @@ describe('buildBomRows', () => {
 
 describe('uiStore.focusIssue', () => {
     beforeEach(() => {
-        useEditorStore.getState().setGraph(createEmptyProjectGraph());
+        beginSessionGuard().applyGraph(createEmptyProjectGraph());
         useUiStore.getState().setActiveView('plan');
     });
 

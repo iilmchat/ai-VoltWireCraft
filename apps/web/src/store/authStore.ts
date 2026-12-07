@@ -308,6 +308,31 @@ export interface AuthState {
 /** Стартовое состояние из localStorage (или пустое офлайн). */
 const initialPersisted = loadPersistedAuthState();
 
+/**
+ * Поколение auth-операций (F-01).
+ * Увеличивается при logout, успешной смене пользователя и старте нового
+ * sign-in/sign-up; поздний ответ со старым поколением не применяется.
+ */
+let authEpoch = 0;
+
+/**
+ * Начать новую auth-операцию, инвалидировав предыдущие.
+ * @returns Поколение операции.
+ */
+function beginAuthOperation(): number {
+    authEpoch += 1;
+    return authEpoch;
+}
+
+/**
+ * Актуально ли поколение операции.
+ * @param epoch Поколение, захваченное до первого await.
+ * @returns true, если сессия не менялась.
+ */
+function isAuthEpochCurrent(epoch: number): boolean {
+    return epoch === authEpoch;
+}
+
 /** Хранилище авторизации: гость — нормальный режим работы (RULES § 5.4). */
 export const useAuthStore = create<AuthState>((set, get) => ({
     user: initialPersisted.user,
@@ -317,55 +342,92 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     error: null,
 
     signInAsync: async (email, password) => {
+        const epoch = beginAuthOperation();
         set({ busy: true, error: null });
         try {
             const user = await activeTransport.signInAsync(email, password);
-            set({ user, busy: false });
+            if (!isAuthEpochCurrent(epoch)) {
+                return false;
+            }
+            set((state) => ({
+                user,
+                // Данные другого пользователя не переносятся в новую сессию.
+                projects: state.user?.id === user.id ? state.projects : [],
+                invites: state.user?.id === user.id ? state.invites : [],
+                busy: false,
+            }));
             persistAuthState(get());
             return true;
         } catch (reason) {
-            set({ busy: false, error: errorMessage(reason) });
+            if (isAuthEpochCurrent(epoch)) {
+                set({ busy: false, error: errorMessage(reason) });
+            }
             return false;
         }
     },
 
     signUpAsync: async (name, email, password) => {
+        const epoch = beginAuthOperation();
         set({ busy: true, error: null });
         try {
             const user = await activeTransport.signUpAsync(name, email, password);
-            set({ user, busy: false });
+            if (!isAuthEpochCurrent(epoch)) {
+                return false;
+            }
+            set((state) => ({
+                user,
+                projects: state.user?.id === user.id ? state.projects : [],
+                invites: state.user?.id === user.id ? state.invites : [],
+                busy: false,
+            }));
             persistAuthState(get());
             return true;
         } catch (reason) {
-            set({ busy: false, error: errorMessage(reason) });
+            if (isAuthEpochCurrent(epoch)) {
+                set({ busy: false, error: errorMessage(reason) });
+            }
             return false;
         }
     },
 
     signOut: () => {
-        // Проекты остаются доступными гостю: регистрация не требуется (RULES § 5.4).
-        set({ user: null, busy: false, error: null });
+        // Инвалидирует незавершённые sign-in/sign-up и project-операции.
+        authEpoch += 1;
+        // PO 14.1 C: очищаем auth/cloud session; local repository не затрагивается.
+        set({ user: null, projects: [], invites: [], busy: false, error: null });
         persistAuthState(get());
     },
 
     createProjectAsync: async (name) => {
+        const epoch = authEpoch;
+        const userId = get().user?.id ?? null;
         set({ busy: true, error: null });
         try {
             const project = await activeTransport.createProjectAsync(name);
+            if (!isAuthEpochCurrent(epoch) || (get().user?.id ?? null) !== userId) {
+                return null;
+            }
             set((state) => ({ projects: [...state.projects, project], busy: false }));
             persistAuthState(get());
             return project;
         } catch (reason) {
-            set({ busy: false, error: errorMessage(reason) });
+            if (isAuthEpochCurrent(epoch)) {
+                set({ busy: false, error: errorMessage(reason) });
+            }
             return null;
         }
     },
 
     inviteAsync: async (projectId, email, role) => {
+        const epoch = authEpoch;
+        const userId = get().user?.id ?? null;
         set({ busy: true, error: null });
         try {
             const invite: ProjectInvite = { projectId, email: email.trim(), role };
             const accepted = await activeTransport.inviteAsync(invite);
+            if (!isAuthEpochCurrent(epoch) || (get().user?.id ?? null) !== userId) {
+                return false;
+            }
             if (!accepted) {
                 set({ busy: false, error: 'Неверный email или роль участника' });
                 return false;
@@ -374,7 +436,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             persistAuthState(get());
             return true;
         } catch (reason) {
-            set({ busy: false, error: errorMessage(reason) });
+            if (isAuthEpochCurrent(epoch)) {
+                set({ busy: false, error: errorMessage(reason) });
+            }
             return false;
         }
     },

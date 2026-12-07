@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n/index.js';
 import type { TranslationKey } from '../i18n/index.js';
 import { exportGostPdfAsync } from '../lib/gostPdfExport.js';
-import { useEditorStore } from '../store/editorStore.js';
+import { useEditorSnapshot } from '../hooks/useEditorSnapshot.js';
 
 /** Ключи локализованных названий листов комплекта. */
 const SHEET_KEYS: readonly TranslationKey[] = [
@@ -65,7 +65,7 @@ function StampField({ id, label, value, onChange, disabled }: StampFieldProps) {
  */
 export function GostDocsPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
     const { t } = useI18n();
-    const graph = useEditorStore((state) => state.graph);
+    const { graph } = useEditorSnapshot();
     const stamp = graph.stampMeta;
 
     const [projectCode, setProjectCode] = useState(stamp?.projectCode ?? '');

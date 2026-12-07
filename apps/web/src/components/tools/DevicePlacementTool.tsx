@@ -35,7 +35,7 @@ export function DevicePlacementTool() {
     };
 
     return (
-        <div className="mt-4 border-t border-slate-700 pt-4">
+        <div className="tool-panel mt-4 border-t border-slate-700 pt-4">
             <h3 className="mb-1 text-sm font-semibold text-slate-200">{t('palette.devicePalette')}</h3>
             <p className="mb-3 text-xs text-slate-400">{t('palette.dragHint')}</p>
             <div className="grid grid-cols-2 gap-2">

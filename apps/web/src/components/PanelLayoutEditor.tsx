@@ -17,6 +17,7 @@ import {
 } from '../lib/panelModules.js';
 import { getCanvasPalette, useResolvedTheme } from '../lib/theme.js';
 import { useEditorStore } from '../store/editorStore.js';
+import { useEditorSnapshot } from '../hooks/useEditorSnapshot.js';
 import { useUiStore } from '../store/uiStore.js';
 
 /** Высота прямоугольника модуля в координатах SVG, px. */
@@ -96,7 +97,7 @@ export function PanelLayoutEditor() {
     const { t } = useI18n();
     // Цвета корпуса и реек берутся из ролей Material 3 выбранной темы.
     const palette = getCanvasPalette(useResolvedTheme());
-    const graph = useEditorStore((state) => state.graph);
+    const { graph } = useEditorSnapshot();
     const selectedNodeId = useEditorStore((state) => state.selectedNodeId);
     const selectNode = useEditorStore((state) => state.selectNode);
     const activePanelId = useUiStore((state) => state.activePanelId);

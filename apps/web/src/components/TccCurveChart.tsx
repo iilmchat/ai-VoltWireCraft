@@ -18,6 +18,7 @@ import { getCanvasPalette, useResolvedTheme } from '../lib/theme.js';
 import type { TccDeviceView } from '../lib/tcc.js';
 import { useCalculationStore } from '../store/calculationStore.js';
 import { useEditorStore } from '../store/editorStore.js';
+import { useEditorSnapshot } from '../hooks/useEditorSnapshot.js';
 
 /** Свойства компонента графика ВТХ. */
 export interface TccCurveChartProps {
@@ -114,7 +115,7 @@ export function TccCurveChart({ deviceId, shortCircuitCurrentA, onClose }: TccCu
     const upColor = palette.cable;
     const downColor = palette.scale;
     const limitColor = palette.success;
-    const graph = useEditorStore((state) => state.graph);
+    const { graph } = useEditorSnapshot();
     const serverProjectId = useEditorStore((state) => state.serverProjectId);
     const calculatedIsc = useCalculationStore((state) => state.shortCircuit?.shortCircuitCurrentA);
 

@@ -5,6 +5,7 @@ import type { TranslationKey } from '../i18n/index.js';
 import type { BomRow } from '../lib/bomExport.js';
 import { buildBomRows, exportBomCsvAsync, exportBomXlsxAsync } from '../lib/bomExport.js';
 import { useEditorStore } from '../store/editorStore.js';
+import { useEditorSnapshot } from '../hooks/useEditorSnapshot.js';
 import { useUiStore } from '../store/uiStore.js';
 
 /** Модальное окно интеграций загружается только при открытии. */
@@ -70,7 +71,13 @@ function BomTableSection({
             <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
                 {title}
             </h3>
-            <div className="overflow-x-auto rounded border border-slate-700">
+            <div
+                tabIndex={0}
+                role="region"
+                aria-label={title}
+                data-bom-region
+                className="overflow-x-auto rounded border border-slate-700 outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
                 <table className="w-full border-collapse text-xs">
                     <thead>
                         <tr className="border-b border-slate-700 bg-slate-800/60 text-left text-slate-400">
@@ -96,8 +103,17 @@ function BomTableSection({
                             rows.map((row, index) => (
                                 <tr
                                     key={row.sourceId ?? `${row.name}-${index}`}
+                                    tabIndex={0}
+                                    role="button"
+                                    aria-pressed={row.sourceId === selectedId}
                                     onClick={() => onSelect(row)}
-                                    className={`cursor-pointer border-b border-slate-800 transition-colors hover:bg-slate-800/70 ${
+                                    onKeyDown={(event) => {
+                                        if (event.key === 'Enter' || event.key === ' ') {
+                                            event.preventDefault();
+                                            onSelect(row);
+                                        }
+                                    }}
+                                    className={`cursor-pointer border-b border-slate-800 outline-none transition-colors hover:bg-slate-800/70 focus-visible:ring-2 focus-visible:ring-sky-400 ${
                                         row.sourceId === selectedId ? 'bg-slate-700/60' : ''
                                     }`}
                                 >
@@ -140,7 +156,7 @@ function BomTableSection({
  */
 export function BillOfMaterialsTable() {
     const { t } = useI18n();
-    const graph = useEditorStore((state) => state.graph);
+    const { graph } = useEditorSnapshot();
     const selectedEdgeId = useEditorStore((state) => state.selectedEdgeId);
     const selectedNodeId = useEditorStore((state) => state.selectedNodeId);
     const selectEdge = useEditorStore((state) => state.selectEdge);

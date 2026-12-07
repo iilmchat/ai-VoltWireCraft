@@ -1,5 +1,6 @@
 {
   "app.title": "VoltWireCraft",
+  "canvas.instructions": "Холст плана: стрелки — панорама, +/− — масштаб, 0 — вписать",
   "app.subtitle": "Редактор плана · релиз 0.1",
   "app.projectName": "Название проекта",
   "header.language": "Язык",
@@ -391,6 +392,8 @@
   "auth.signedInAs": "Вы вошли как",
   "auth.logout": "Выйти",
   "auth.dashboard": "Мои проекты",
+  "auth.confirmLogoutTitle": "Выйти из аккаунта?",
+  "auth.confirmLogoutMessage": "Несохранённые изменения сессии будут потеряны. Локальные demo-проекты сохранятся.",
   "auth.role.owner": "Владелец",
   "auth.role.engineer": "Проектировщик",
   "auth.role.client": "Заказчик",
@@ -404,6 +407,7 @@
   "dashboard.projectName": "Название проекта",
   "dashboard.empty": "Пока нет облачных проектов — откройте демо или создайте проект",
   "dashboard.open": "Открыть",
+  "dashboard.serverDeferred": "Серверные проекты отложены до отдельного решения PO (PRE-AUTH-01).",
   "comments.open": "Замечания",
   "comments.close": "Закрыть",
   "comments.title": "Комментарии и согласование",

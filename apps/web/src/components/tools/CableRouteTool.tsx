@@ -1,6 +1,7 @@
 // © 2026 RuChating (iilmchat) · VoltWireCraft v0.1.0
 import { useI18n } from '../../i18n/index.js';
 import { useEditorStore } from '../../store/editorStore.js';
+import { useEditorSnapshot } from '../../hooks/useEditorSnapshot.js';
 
 /**
  * Панель инструмента трассировки кабеля.
@@ -10,7 +11,7 @@ export function CableRouteTool() {
     const { t } = useI18n();
     const tool = useEditorStore((state) => state.tool);
     const cableDraft = useEditorStore((state) => state.cableDraft);
-    const nodes = useEditorStore((state) => state.graph.nodes);
+    const nodes = useEditorSnapshot().graph.nodes;
 
     if (tool !== 'cable') {
         return null;
@@ -22,7 +23,7 @@ export function CableRouteTool() {
     const waypointCount = cableDraft?.waypointsPx.length ?? 0;
 
     return (
-        <div className="absolute left-4 top-4 w-72 rounded-lg border border-pink-500/60 bg-slate-900/95 p-4 shadow-xl">
+        <div className="tool-panel absolute left-4 top-4 w-72 rounded-lg border border-pink-500/60 bg-slate-900/95 p-4 shadow-xl">
             <h3 className="mb-2 text-sm font-semibold text-pink-300">{t('tool.cable')}</h3>
             <p className="mb-3 text-xs text-slate-400">{t('hint.cable')}</p>
             <p className="mb-3 text-xs text-slate-300">

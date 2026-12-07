@@ -1,5 +1,6 @@
 {
   "app.title": "VoltWireCraft",
+  "canvas.instructions": "Plan canvas: arrows pan, +/- zoom, 0 fit",
   "app.subtitle": "Floor plan editor · release 0.1",
   "app.projectName": "Project name",
   "header.language": "Language",
@@ -391,6 +392,8 @@
   "auth.signedInAs": "Signed in as",
   "auth.logout": "Sign out",
   "auth.dashboard": "My projects",
+  "auth.confirmLogoutTitle": "Sign out?",
+  "auth.confirmLogoutMessage": "Unsaved session changes will be lost. Local demo projects are kept.",
   "auth.role.owner": "Owner",
   "auth.role.engineer": "Engineer",
   "auth.role.client": "Client",
@@ -404,6 +407,7 @@
   "dashboard.projectName": "Project name",
   "dashboard.empty": "No cloud projects yet — open a demo or create one",
   "dashboard.open": "Open",
+  "dashboard.serverDeferred": "Server projects are deferred until a separate PO decision (PRE-AUTH-01).",
   "comments.open": "Comments",
   "comments.close": "Close",
   "comments.title": "Comments and approval",

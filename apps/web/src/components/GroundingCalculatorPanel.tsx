@@ -7,7 +7,7 @@ import type { TranslationKey } from '../i18n/index.js';
 import { apiClient } from '../lib/apiClient.js';
 import { calculateGrounding } from '../lib/grounding.js';
 import type { GroundingInput, GroundingResult, SoilKind } from '../lib/grounding.js';
-import { useEditorStore } from '../store/editorStore.js';
+import { beginSessionGuard, useEditorStore } from '../store/editorStore.js';
 
 /** Локализованные ключи типов грунта. */
 const SOILS: readonly SoilKind[] = ['sand', 'loam', 'clay'];
@@ -38,6 +38,7 @@ export function GroundingCalculatorPanel() {
             mastHeightM: mastHeight,
         };
         const local = calculateGrounding(request);
+        const guard = beginSessionGuard();
         setBusy(true);
         setOffline(false);
         const parsedId = UuidSchema.safeParse(serverProjectId ?? '');
@@ -45,10 +46,16 @@ export function GroundingCalculatorPanel() {
             if (!parsedId.success) {
                 throw new Error('offline');
             }
-            setResult(await apiClient.calculateGroundingAsync(parsedId.data, request));
+            const remote = await apiClient.calculateGroundingAsync(parsedId.data, request);
+            if (!guard.isCurrent()) {
+                return;
+            }
+            setResult(remote);
         } catch {
-            setResult(local);
-            setOffline(true);
+            if (guard.isCurrent()) {
+                setResult(local);
+                setOffline(true);
+            }
         } finally {
             setBusy(false);
         }

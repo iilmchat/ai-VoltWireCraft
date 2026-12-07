@@ -1,6 +1,7 @@
 // © 2026 RuChating (iilmchat) · VoltWireCraft v0.4.0
 import type { GraphNode, ProjectGraph } from '@voltwirecraft/shared/graph.schema.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { useI18n } from '../i18n/index.js';
@@ -14,6 +15,7 @@ import {
     ratingLabel,
 } from '../lib/panelModules.js';
 import { getFeederEdges, getNodesForPanel, resolveActivePanelId } from '../lib/panelHierarchy.js';
+import { useEditorSnapshot } from '../hooks/useEditorSnapshot.js';
 import { useEditorStore } from '../store/editorStore.js';
 import { useUiStore } from '../store/uiStore.js';
 
@@ -459,7 +461,7 @@ function rebuildContent(
  */
 export function Panel3DView() {
     const { t } = useI18n();
-    const graph = useEditorStore((state) => state.graph);
+    const { graph } = useEditorSnapshot();
     const selectedNodeId = useEditorStore((state) => state.selectedNodeId);
     const activePanelId = useUiStore((state) => state.activePanelId);
     const resolvedPanelId = resolveActivePanelId(graph, activePanelId);
@@ -674,14 +676,51 @@ export function Panel3DView() {
 
     const hasPanelModules = scopedGraph.nodes.some((node) => node.panelSlot !== null);
 
+    /** UI-07: arrows orbit, +/- zoom, 0 reset для 3D-вида. */
+    const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+        const context = contextRef.current;
+        if (context === null) {
+            return;
+        }
+        const key = event.key;
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-', '_', '0'].includes(key)) {
+            return;
+        }
+        event.preventDefault();
+        if (key === '0') {
+            setCameraView(context, 'reset');
+            return;
+        }
+        const offset = new THREE.Vector3().subVectors(context.camera.position, context.controls.target);
+        if (key === '+' || key === '=' || key === '-' || key === '_') {
+            offset.multiplyScalar(key === '+' || key === '=' ? 0.9 : 1.1);
+            context.camera.position.copy(context.controls.target).add(offset);
+            context.controls.update();
+            return;
+        }
+        const spherical = new THREE.Spherical().setFromVector3(offset);
+        if (key === 'ArrowLeft') {
+            spherical.theta -= 0.15;
+        } else if (key === 'ArrowRight') {
+            spherical.theta += 0.15;
+        } else if (key === 'ArrowUp') {
+            spherical.phi = Math.max(0.15, spherical.phi - 0.1);
+        } else {
+            spherical.phi = Math.min(Math.PI - 0.15, spherical.phi + 0.1);
+        }
+        offset.setFromSpherical(spherical);
+        context.camera.position.copy(context.controls.target).add(offset);
+        context.controls.update();
+    };
+
     return (
-        <section className="flex h-full w-full flex-col overflow-hidden bg-slate-950 p-4">
+        <section className="flex h-full w-full flex-col overflow-hidden bg-background p-4">
             <div className="mb-3 flex shrink-0 flex-wrap items-start justify-between gap-3">
                 <div>
-                    <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-300">
+                    <h2 className="text-sm font-semibold uppercase tracking-wide text-on-surface-variant">
                         {t('panel3d.title' as TranslationKey)}
                     </h2>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-outline">
                         {t('panel3d.hint' as TranslationKey)}
                     </p>
                     {activePanel !== undefined && (
@@ -694,7 +733,8 @@ export function Panel3DView() {
                 <div className="flex flex-wrap gap-2">
                     <button
                         type="button"
-                        className="rounded border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition-colors hover:border-sky-500 hover:text-sky-300"
+                        data-touch-target
+                        className="rounded border border-outline bg-surface-container-high px-3 py-1.5 text-xs text-on-surface transition-colors hover:border-sky-500 hover:text-sky-300"
                         onClick={() => {
                             const context = contextRef.current;
                             if (context !== null) {
@@ -706,7 +746,8 @@ export function Panel3DView() {
                     </button>
                     <button
                         type="button"
-                        className="rounded border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition-colors hover:border-sky-500 hover:text-sky-300"
+                        data-touch-target
+                        className="rounded border border-outline bg-surface-container-high px-3 py-1.5 text-xs text-on-surface transition-colors hover:border-sky-500 hover:text-sky-300"
                         onClick={() => {
                             const context = contextRef.current;
                             if (context !== null) {
@@ -718,7 +759,8 @@ export function Panel3DView() {
                     </button>
                     <button
                         type="button"
-                        className="rounded border border-slate-600 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 transition-colors hover:border-amber-500 hover:text-amber-300"
+                        data-touch-target
+                        className="rounded border border-outline bg-surface-container-high px-3 py-1.5 text-xs text-on-surface transition-colors hover:border-amber-500 hover:text-amber-300"
                         onClick={() => {
                             setMaterialKind((current) => (current === 'metal' ? 'plastic' : 'metal'));
                         }}
@@ -732,22 +774,27 @@ export function Panel3DView() {
 
             <div
                 ref={containerRef}
-                className="relative min-h-0 w-full flex-1 overflow-hidden rounded border border-slate-700 bg-slate-900"
+                tabIndex={0}
+                role="region"
+                aria-label={t('panel3d.title' as TranslationKey)}
+                data-panel3d-region
+                onKeyDown={handleKeyDown}
+                className="relative min-h-0 w-full flex-1 overflow-hidden rounded border border-outline-variant bg-surface-container outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
                 {!hasPanelModules && (
                     <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
-                        <div className="rounded border border-dashed border-slate-500 bg-slate-900/85 px-6 py-4 text-center text-sm text-slate-300">
+                        <div className="rounded border border-dashed border-outline bg-surface-container/85 px-6 py-4 text-center text-sm text-on-surface-variant">
                             {t('panel3d.empty' as TranslationKey)}
                         </div>
                     </div>
                 )}
 
-                <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-slate-900/80 px-2 py-1 text-[10px] text-slate-400">
+                <div className="pointer-events-none absolute bottom-2 left-2 rounded bg-surface-container/80 px-2 py-1 text-[10px] text-on-surface-variant">
                     {t('panel3d.hintControls' as TranslationKey)}
                 </div>
 
-                <div className="pointer-events-none absolute right-2 top-2 rounded bg-slate-900/85 p-2 text-[10px] text-slate-300">
-                    <div className="mb-1 font-semibold text-slate-200">{t('panel3d.legend' as TranslationKey)}</div>
+                <div className="pointer-events-none absolute right-2 top-2 rounded bg-surface-container/85 p-2 text-[10px] text-on-surface-variant">
+                    <div className="mb-1 font-semibold text-on-surface">{t('panel3d.legend' as TranslationKey)}</div>
                     <div className="space-y-0.5">
                         {(['L1', 'L2', 'L3'] as const).map((phase) => (
                             <div key={phase} className="flex items-center gap-1.5">

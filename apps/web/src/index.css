@@ -66,3 +66,10 @@ body,
 body {
   margin: 0;
 }
+
+/* UI-07: минимальная touch-target 44×44 для первичных контролов. */
+.tool-panel button,
+[data-touch-target] {
+  min-height: 44px;
+  min-width: 44px;
+}

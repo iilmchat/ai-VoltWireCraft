@@ -1,7 +1,7 @@
 // © 2026 RuChating (iilmchat) · VoltWireCraft v0.8.0
 import { ProjectGraphSchema, type Point } from '@voltwirecraft/shared/graph.schema.js';
 import { describe, expect, it } from 'vitest';
-import { useEditorStore } from '../store/editorStore.js';
+import { beginSessionGuard, getEditorSnapshot, useEditorStore } from '../store/editorStore.js';
 import { calculateLighting, fixturePositions, polygonAreaM2 } from './lighting.js';
 
 /** Прямоугольная зона 4×5 м. */
@@ -60,30 +60,27 @@ describe('светотехнический расчёт (СП 52.13330)', () => 
     });
 
     it('сохраняет расстановку в стеке Undo', () => {
-        const graph = useEditorStore.getState().graph;
-        useEditorStore.setState({
-            graph: ProjectGraphSchema.parse({
-                ...graph,
-                rooms: [{
-                    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-                    name: 'Комната',
-                    type: 'living',
-                    polygon: RECTANGLE,
-                }],
-                nodes: [],
-                edges: [],
-            }),
-            past: [],
-            future: [],
-        });
+        const graph = getEditorSnapshot().graph;
+        beginSessionGuard().applyGraph(ProjectGraphSchema.parse({
+            ...graph,
+            rooms: [{
+                id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+                name: 'Комната',
+                type: 'living',
+                polygon: RECTANGLE,
+            }],
+            nodes: [],
+            edges: [],
+        }));
+        useEditorStore.getState().clearHistory();
         const count = useEditorStore.getState().addLightingFixtures(
             'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
             [{ x: 2, y: 2 }],
             1200,
         );
         expect(count).toBe(1);
-        expect(useEditorStore.getState().graph.nodes).toHaveLength(1);
+        expect(getEditorSnapshot().graph.nodes).toHaveLength(1);
         useEditorStore.getState().undo();
-        expect(useEditorStore.getState().graph.nodes).toHaveLength(0);
+        expect(getEditorSnapshot().graph.nodes).toHaveLength(0);
     });
 });

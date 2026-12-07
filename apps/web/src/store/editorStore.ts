@@ -15,16 +15,54 @@ import type {
     RoomZone,
     RoomZoneType,
 } from '@voltwirecraft/shared/graph.schema.js';
-import { create } from 'zustand';
+import { createStore } from 'zustand/vanilla';
+import { useStore } from 'zustand';
 import type { TranslationKey } from '../i18n/index.js';
-import type { DemoProjectId } from '../lib/demoProjects.js';
-import { getDemoProject } from '../lib/demoProjects.js';
+import { DEMO_PROJECTS, getDemoProject } from '../lib/demoProjects.js';
+import type { DemoCatalogId } from '../lib/demoProjects.js';
 import type { ScreenPoint, Viewport } from '../lib/geometry.js';
 import { effectiveScale, isValidPolygon, metersToPx, pxToMeters } from '../lib/geometry.js';
+import { cloneGraph, deepFreeze, freezeGraph } from '../lib/graphImmutability.js';
+import { findLocalProject } from '../lib/localProjectRepository.js';
+import { parseProjectSelection } from '../lib/projectSources.js';
+import type { ProjectSelection } from '../lib/projectSources.js';
 import { snapToWalls } from '../lib/snap.js';
+import { useAuthStore } from './authStore.js';
+import type { UserRole } from './authStore.js';
 
 /** Идентификатор активного инструмента. */
 export type ToolId = 'select' | 'scale' | 'room' | 'device' | 'cable';
+
+/** Источник активного проекта (N-02/R-03). */
+export type ActiveProjectSource = 'demo' | 'local' | 'server';
+
+/** Публичное безопасное состояние без graph/history/internal refs (AD-02.2). */
+export interface PublicEditorState {
+    /** Ключ строки статуса. */
+    readonly statusKey: TranslationKey;
+    /** Доступен ли undo. */
+    readonly canUndo: boolean;
+    /** Доступен ли redo. */
+    readonly canRedo: boolean;
+    /** Серверный id (в Wave 1 всегда null). */
+    readonly serverProjectId: string | null;
+    /** Роль активного проекта. */
+    readonly activeProjectRole: UserRole | null;
+    /** Источник активного проекта. */
+    readonly activeProjectSource: ActiveProjectSource | null;
+    /** Выбранный узел. */
+    readonly selectedNodeId: string | null;
+    /** Выбранная зона. */
+    readonly selectedRoomId: string | null;
+    /** Выбранная линия. */
+    readonly selectedEdgeId: string | null;
+}
+
+/** Deep-cloned + deep-frozen snapshot для публичного чтения. */
+export interface EditorSnapshot extends PublicEditorState {
+    /** Замороженная копия графа (не внутренняя ссылка). */
+    readonly graph: ProjectGraph;
+}
 
 /** Тип ЭУИ в палитре интерфейса (подмножество канонических УГО). */
 export type UiDeviceKind = 'panel' | 'socket' | 'switch' | 'light_fixture' | 'appliance';
@@ -84,6 +122,10 @@ export interface EditorState {
     graph: ProjectGraph;
     /** Идентификатор проекта на сервере, null для офлайн-проекта. */
     serverProjectId: string | null;
+    /** Роль активного проекта (для UI-03/UI-04). */
+    activeProjectRole: UserRole | null;
+    /** Источник активного проекта. */
+    activeProjectSource: ActiveProjectSource | null;
     /** Активный инструмент. */
     tool: ToolId;
     /** ЭУИ, подготовленное к установке кликом. */
@@ -116,8 +158,10 @@ export interface EditorState {
     undo: () => void;
     /** Повторить последнюю отменённую правку графа. */
     redo: () => void;
+    /** Очистить историю undo/redo (setup/tests, не меняет graph). */
+    clearHistory: () => void;
     /** Загрузить эталонный проект золотого датасета без сети. */
-    loadDemoProject: (id: DemoProjectId) => void;
+    loadDemoProject: (id: DemoCatalogId) => void;
     /** Применить предложенный ИИ граф с записью в историю Undo. */
     applyProposedGraph: (graph: ProjectGraph) => void;
     /** Добавить дочерний распределительный щит с магистралью от родителя. */
@@ -134,10 +178,6 @@ export interface EditorState {
     setViewport: (viewport: Viewport) => void;
     /** Вписать подложку в холст. */
     fitView: (containerWidth: number, containerHeight: number) => void;
-    /** Установить подложку плана. */
-    setBackground: (background: Background, image: HTMLImageElement | HTMLCanvasElement) => void;
-    /** Установить растр подложки после загрузки проекта. */
-    setBackgroundImage: (image: HTMLImageElement | HTMLCanvasElement | null) => void;
     /** Сохранить масштаб по отрезку и реальной длине в мм. */
     calibrateScale: (lengthPx: number, realLengthMm: number) => boolean;
     /** Установить отрезок калибровки. */
@@ -178,10 +218,8 @@ export interface EditorState {
     deleteSelected: () => void;
     /** Переименовать проект. */
     setProjectName: (name: string) => void;
-    /** Заменить граф проекта. */
-    setGraph: (graph: ProjectGraph) => void;
-    /** Запомнить идентификатор серверного проекта. */
-    setServerProjectId: (id: string | null) => void;
+    /** Сбросить сессию редактора в пустое состояние (logout, UI-04). */
+    resetSession: () => void;
     /** Установить ключ статуса. */
     setStatus: (key: TranslationKey) => void;
 }
@@ -191,6 +229,35 @@ const INITIAL_VIEWPORT: Viewport = { x: 40, y: 40, scale: 1 };
 
 /** Максимальное число снимков в истории Undo/Redo. */
 const HISTORY_LIMIT = 50;
+
+/**
+ * Режим только чтения (UI-03). Устанавливается из capabilities/auth и
+ * блокирует все пользовательские пути изменения графа, включая undo/redo.
+ * Приватный trusted load (`openProject`) этот флаг игнорирует.
+ */
+let readOnlyMode = useAuthStore.getState().user?.role === 'client';
+
+// Страховка на уровне store: client не может мутировать graph даже до App-effect.
+useAuthStore.subscribe((state) => {
+    readOnlyMode = state.user?.role === 'client';
+});
+
+/**
+ * Включить/выключить режим только чтения.
+ * @param value true для client.
+ */
+export function setEditorReadOnly(value: boolean): void {
+    // client не может снять read-only, даже вызвав этот setter напрямую.
+    readOnlyMode = value || useAuthStore.getState().user?.role === 'client';
+}
+
+/**
+ * Текущий режим только чтения.
+ * @returns true, если мутации графа запрещены.
+ */
+export function isEditorReadOnly(): boolean {
+    return readOnlyMode;
+}
 
 /** Частичное состояние стора, возвращаемое при фиксации графа. */
 type GraphCommit = Pick<EditorState, 'graph' | 'past' | 'future'>;
@@ -202,10 +269,11 @@ type GraphCommit = Pick<EditorState, 'graph' | 'past' | 'future'>;
  * @returns Частичное состояние с обновлённой историей.
  */
 function commitGraph(state: EditorState, graph: ProjectGraph): GraphCommit {
+    const frozen = freezeGraph(graph);
     return {
-        graph,
-        past: [...state.past, state.graph].slice(-HISTORY_LIMIT),
-        future: [],
+        graph: frozen,
+        past: Object.freeze([...state.past, state.graph].slice(-HISTORY_LIMIT)),
+        future: Object.freeze([]),
     };
 }
 
@@ -231,9 +299,11 @@ function canTargetCable(node: GraphNode): boolean {
  * Хранилище редактора плана.
  * @returns Zustand-хранилище с пустым каноническим графом.
  */
-export const useEditorStore = create<EditorState>((set, get) => ({
-    graph: createEmptyProjectGraph(),
+const runtime = createStore<EditorState>((set, get) => ({
+    graph: freezeGraph(createEmptyProjectGraph()),
     serverProjectId: null,
+    activeProjectRole: null,
+    activeProjectSource: null,
     tool: 'select',
     armedDeviceKind: null,
     roomDraftKind: 'living',
@@ -246,18 +316,21 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     viewport: INITIAL_VIEWPORT,
     backgroundImage: null,
     statusKey: 'status.ready',
-    past: [],
-    future: [],
+    past: Object.freeze([]),
+    future: Object.freeze([]),
 
     undo: () => set((state) => {
+        if (readOnlyMode) {
+            return {};
+        }
         const previous = state.past[state.past.length - 1];
         if (previous === undefined) {
             return {};
         }
         return {
             graph: previous,
-            past: state.past.slice(0, -1),
-            future: [state.graph, ...state.future].slice(0, HISTORY_LIMIT),
+            past: Object.freeze(state.past.slice(0, -1)),
+            future: Object.freeze([state.graph, ...state.future].slice(0, HISTORY_LIMIT)),
             selectedNodeId: null,
             selectedRoomId: null,
             selectedEdgeId: null,
@@ -266,14 +339,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
     redo: () => set((state) => {
+        if (readOnlyMode) {
+            return {};
+        }
         const next = state.future[0];
         if (next === undefined) {
             return {};
         }
         return {
             graph: next,
-            past: [...state.past, state.graph].slice(-HISTORY_LIMIT),
-            future: state.future.slice(1),
+            past: Object.freeze([...state.past, state.graph].slice(-HISTORY_LIMIT)),
+            future: Object.freeze(state.future.slice(1)),
             selectedNodeId: null,
             selectedRoomId: null,
             selectedEdgeId: null,
@@ -281,12 +357,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         };
     }),
 
+    clearHistory: () => set({ past: Object.freeze([]), future: Object.freeze([]) }),
+
     loadDemoProject: (id) => {
+        if (readOnlyMode) {
+            set({ statusKey: 'comments.readOnly' });
+            return;
+        }
         const demo = getDemoProject(id);
         const graph = demo.createGraph();
         set((state) => ({
             ...commitGraph(state, graph),
             serverProjectId: null,
+            activeProjectRole: null,
+            activeProjectSource: 'demo',
             backgroundImage: null,
             selectedNodeId: null,
             selectedRoomId: null,
@@ -296,18 +380,28 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             cableDraft: null,
             statusKey: 'status.demoLoaded',
         }));
+        bumpSessionEpoch();
     },
 
-    applyProposedGraph: (graph) => set((state) => ({
-        ...commitGraph(state, ProjectGraphSchema.parse(graph)),
-        selectedNodeId: null,
-        selectedRoomId: null,
-        selectedEdgeId: null,
-        statusKey: 'ai.chat.applied',
-    })),
+    applyProposedGraph: (graph) => {
+        if (readOnlyMode) {
+            return;
+        }
+        set((state) => ({
+            ...commitGraph(state, ProjectGraphSchema.parse(graph)),
+            selectedNodeId: null,
+            selectedRoomId: null,
+            selectedEdgeId: null,
+            statusKey: 'ai.chat.applied',
+        }));
+        bumpSessionEpoch();
+    },
 
     addDistributionPanel: (parentPanelId) => {
         const state = get();
+        if (readOnlyMode) {
+            return null;
+        }
         const parent = state.graph.nodes.find(
             (node) => node.id === parentPanelId && node.kind === 'panel',
         );
@@ -368,6 +462,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     addLightingFixtures: (roomId, positions, lumen) => {
         const state = get();
+        if (readOnlyMode) {
+            return 0;
+        }
         const room = state.graph.rooms.find((item) => item.id === roomId);
         if (room === undefined || positions.length === 0) {
             set({ statusKey: 'lighting.failed' });
@@ -422,19 +519,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         });
     },
 
-    setBackground: (background, image) => set((state) => ({
-        ...commitGraph(state, ProjectGraphSchema.parse({
-            ...state.graph,
-            floorPlan: { ...state.graph.floorPlan, background },
-        })),
-        backgroundImage: image,
-        roomDraft: [],
-        scaleDraft: null,
-    })),
-
-    setBackgroundImage: (backgroundImage) => set({ backgroundImage }),
-
     calibrateScale: (lengthPx, realLengthMm) => {
+        if (readOnlyMode) {
+            return false;
+        }
         if (!Number.isFinite(lengthPx) || !Number.isFinite(realLengthMm)) {
             return false;
         }
@@ -462,6 +550,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     clearRoomDraft: () => set({ roomDraft: [] }),
 
     finishRoom: () => {
+        if (readOnlyMode) {
+            return false;
+        }
         const state = get();
         if (!isValidPolygon(state.roomDraft)) {
             return false;
@@ -486,6 +577,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     addNode: (kind, point) => {
         const state = get();
+        if (readOnlyMode) {
+            return;
+        }
         const scale = state.graph.floorPlan.scaleMetersPerPx;
         const defaults: Record<UiDeviceKind, {
             label: string;
@@ -526,6 +620,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     moveNode: (id, point) => {
         const state = get();
+        if (readOnlyMode) {
+            return;
+        }
         const scale = state.graph.floorPlan.scaleMetersPerPx;
         const planPosition = pxToMeters(snapToWalls(point, state.graph.walls, scale), scale);
         set((current) => ({
@@ -538,7 +635,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         }));
     },
 
-    updateNode: (id, patch) => set((state) => ({
+    updateNode: (id, patch) => set((state) => (readOnlyMode ? {} : {
         ...commitGraph(state, ProjectGraphSchema.parse({
             ...state.graph,
             nodes: state.graph.nodes.map((node) => {
@@ -561,7 +658,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         })),
     })),
 
-    updateRoom: (id, patch) => set((state) => ({
+    updateRoom: (id, patch) => set((state) => (readOnlyMode ? {} : {
         ...commitGraph(state, ProjectGraphSchema.parse({
             ...state.graph,
             rooms: state.graph.rooms.map((room) =>
@@ -570,7 +667,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         })),
     })),
 
-    updateEdge: (id, patch) => set((state) => ({
+    updateEdge: (id, patch) => set((state) => (readOnlyMode ? {} : {
         ...commitGraph(state, ProjectGraphSchema.parse({
             ...state.graph,
             edges: state.graph.edges.map((edge) => {
@@ -592,6 +689,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     })),
 
     startCable: (sourceNodeId) => {
+        if (readOnlyMode) {
+            set({ statusKey: 'comments.readOnly' });
+            return;
+        }
         const node = get().graph.nodes.find((item) => item.id === sourceNodeId);
         if (node === undefined || !canSourceCable(node)) {
             set({ statusKey: 'cable.invalidSource' });
@@ -605,6 +706,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     },
 
     addCableWaypoint: (point) => set((state) => {
+        if (readOnlyMode) {
+            return {};
+        }
         if (state.cableDraft === null) {
             return {};
         }
@@ -617,6 +721,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }),
 
     finishCable: (targetNodeId) => {
+        if (readOnlyMode) {
+            return false;
+        }
         const state = get();
         const draft = state.cableDraft;
         if (draft === null || draft.sourceNodeId === targetNodeId) {
@@ -673,6 +780,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     selectEdge: (id) => set({ selectedEdgeId: id, selectedNodeId: null, selectedRoomId: null }),
 
     deleteSelected: () => set((state) => {
+        if (readOnlyMode) {
+            return {};
+        }
         if (state.selectedNodeId !== null) {
             const id = state.selectedNodeId;
             return {
@@ -709,13 +819,382 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         return {};
     }),
 
-    setProjectName: (name) => set((state) => ({
+    setProjectName: (name) => set((state) => (readOnlyMode ? {} : {
         ...commitGraph(state, ProjectGraphSchema.parse({ ...state.graph, name: name.length > 0 ? name : 'Проект' })),
     })),
 
-    setGraph: (graph) => set((state) => ({
-        ...commitGraph(state, ProjectGraphSchema.parse(graph)),
+    resetSession: () => {
+        bumpSessionEpoch();
+        set({
+            graph: freezeGraph(createEmptyProjectGraph()),
+            serverProjectId: null,
+            activeProjectRole: null,
+            activeProjectSource: null,
+            tool: 'select',
+            armedDeviceKind: null,
+            roomDraftKind: 'living',
+            roomDraft: [],
+            scaleDraft: null,
+            cableDraft: null,
+            selectedNodeId: null,
+            selectedRoomId: null,
+            selectedEdgeId: null,
+            viewport: INITIAL_VIEWPORT,
+            backgroundImage: null,
+            statusKey: 'status.ready',
+            past: Object.freeze([]),
+            future: Object.freeze([]),
+        });
+    },
+
+    setStatus: (statusKey) => set({ statusKey }),
+}));
+
+/** Действия, доступные через публичный фасад. */
+const ACTION_KEYS = [
+    'undo', 'redo', 'clearHistory', 'loadDemoProject', 'applyProposedGraph',
+    'addDistributionPanel', 'addLightingFixtures', 'setTool', 'setArmedDeviceKind',
+    'setRoomDraftKind', 'setViewport', 'fitView',
+    'calibrateScale', 'setScaleDraft', 'addRoomVertex', 'popRoomVertex', 'clearRoomDraft',
+    'finishRoom', 'addNode', 'moveNode', 'updateNode', 'updateRoom', 'updateEdge',
+    'startCable', 'addCableWaypoint', 'finishCable', 'cancelCable', 'selectNode',
+    'selectRoom', 'selectEdge', 'deleteSelected', 'setProjectName',
+    'resetSession', 'setStatus',
+] as const satisfies readonly (keyof EditorState)[];
+
+type PublicActionKey = typeof ACTION_KEYS[number];
+
+/** Публичное состояние store: allowlist + не-graph поля + actions. */
+export type PublicEditorStoreState = PublicEditorState & Pick<
+    EditorState,
+    | 'tool' | 'armedDeviceKind' | 'roomDraftKind' | 'roomDraft' | 'scaleDraft'
+    | 'cableDraft' | 'viewport' | 'backgroundImage' | PublicActionKey
+>;
+
+/** Источник allowlist-полей для toPublicEditorState. */
+export interface PublicEditorStateSource {
+    readonly statusKey: TranslationKey;
+    readonly past: readonly ProjectGraph[];
+    readonly future: readonly ProjectGraph[];
+    readonly serverProjectId: string | null;
+    readonly activeProjectRole: UserRole | null;
+    readonly activeProjectSource: ActiveProjectSource | null;
+    readonly selectedNodeId: string | null;
+    readonly selectedRoomId: string | null;
+    readonly selectedEdgeId: string | null;
+}
+
+let cachedInternalState: EditorState | null = null;
+let cachedPublicState: PublicEditorStoreState | null = null;
+
+/**
+ * Построить замороженное публичное состояние без graph/history.
+ * Кэш по идентичности внутреннего state сохраняет стабильные ссылки.
+ * @param state Внутреннее состояние.
+ * @returns Публичное состояние.
+ */
+function getPublicState(state: EditorState): PublicEditorStoreState {
+    if (cachedInternalState === state && cachedPublicState !== null) {
+        return cachedPublicState;
+    }
+    const actions = Object.fromEntries(ACTION_KEYS.map((key) => [key, state[key]]));
+    const publicState = Object.freeze({
+        ...toPublicEditorState(state),
+        tool: state.tool,
+        armedDeviceKind: state.armedDeviceKind,
+        roomDraftKind: state.roomDraftKind,
+        roomDraft: deepFreeze(structuredClone(state.roomDraft)),
+        scaleDraft: state.scaleDraft === null ? null : deepFreeze(structuredClone(state.scaleDraft)),
+        cableDraft: state.cableDraft === null ? null : deepFreeze(structuredClone(state.cableDraft)),
+        viewport: Object.freeze({ ...state.viewport }),
+        backgroundImage: state.backgroundImage,
+        ...actions,
+    }) as PublicEditorStoreState;
+    cachedInternalState = state;
+    cachedPublicState = publicState;
+    return publicState;
+}
+
+/** Тип публичного hook + безопасные методы store. */
+export interface EditorStoreHook {
+    <T>(selector: (state: PublicEditorStoreState) => T): T;
+    getState: () => PublicEditorStoreState;
+    subscribe: (listener: (state: PublicEditorStoreState) => void) => () => void;
+    setState: (...args: unknown[]) => never;
+}
+
+const editorStoreHook = ((selector: (state: PublicEditorStoreState) => unknown) =>
+    useStore(runtime, (state) => selector(getPublicState(state)))) as EditorStoreHook;
+
+editorStoreHook.getState = () => getPublicState(runtime.getState());
+editorStoreHook.subscribe = (listener) => runtime.subscribe((state) => listener(getPublicState(state)));
+editorStoreHook.setState = () => {
+    throw new Error('editorStore.setState is not public; use editor actions');
+};
+
+/** Публичный фасад редактора. Raw graph/history недоступны. */
+export const useEditorStore: EditorStoreHook = editorStoreHook;
+
+/**
+ * Подписка на внутренние изменения (для useSyncExternalStore snapshot-хука).
+ * @param listener Callback без аргументов.
+ * @returns Отписка.
+ */
+export function subscribeEditorStore(listener: () => void): () => void {
+    return runtime.subscribe(listener);
+}
+
+/** Подпись snapshot-полей (viewport намеренно не входит — R8-01). */
+function snapshotSignature(state: EditorState): readonly unknown[] {
+    return [
+        state.graph,
+        state.statusKey,
+        state.past.length,
+        state.future.length,
+        state.serverProjectId,
+        state.activeProjectRole,
+        state.activeProjectSource,
+        state.selectedNodeId,
+        state.selectedRoomId,
+        state.selectedEdgeId,
+    ];
+}
+
+let snapshotRevision = 0;
+let cachedSnapshot: EditorSnapshot | null = null;
+let lastSignature: readonly unknown[] = snapshotSignature(runtime.getState());
+
+runtime.subscribe((state) => {
+    const next = snapshotSignature(state);
+    const changed = next.length !== lastSignature.length
+        || next.some((value, index) => value !== lastSignature[index]);
+    if (changed) {
+        lastSignature = next;
+        snapshotRevision += 1;
+        cachedSnapshot = null;
+    }
+});
+
+/**
+ * Публичное безопасное состояние без graph/history/internal refs.
+ * @param state Внутреннее состояние.
+ * @returns Allowlist primitives.
+ */
+export function toPublicEditorState(state: PublicEditorStateSource): PublicEditorState {
+    return {
+        statusKey: state.statusKey,
+        canUndo: state.past.length > 0,
+        canRedo: state.future.length > 0,
+        serverProjectId: state.serverProjectId,
+        activeProjectRole: state.activeProjectRole,
+        activeProjectSource: state.activeProjectSource,
+        selectedNodeId: state.selectedNodeId,
+        selectedRoomId: state.selectedRoomId,
+        selectedEdgeId: state.selectedEdgeId,
+    };
+}
+
+/**
+ * Получить deep-cloned + deep-frozen snapshot.
+ * Идентичность стабильна, пока не изменилось snapshot-поле.
+ * @returns Замороженный snapshot.
+ */
+export function getEditorSnapshot(): EditorSnapshot {
+    if (cachedSnapshot !== null) {
+        return cachedSnapshot;
+    }
+    const state = runtime.getState();
+    const snapshot: EditorSnapshot = deepFreeze({
+        ...toPublicEditorState(state),
+        graph: cloneGraph(state.graph),
+    });
+    cachedSnapshot = snapshot;
+    return snapshot;
+}
+
+/**
+ * Текущая revision snapshot (для R8-01 тестов).
+ * @returns Номер revision.
+ */
+export function getEditorSnapshotRevision(): number {
+    return snapshotRevision;
+}
+
+/** Код результата открытия проекта. */
+export type OpenProjectCode =
+    | 'ok'
+    | 'not-found'
+    | 'forbidden'
+    | 'deferred-server'
+    | 'needs-content'
+    | 'invalid'
+    | 'stale-session';
+
+/** Результат открытия проекта. */
+export interface OpenProjectResult {
+    readonly ok: boolean;
+    readonly code: OpenProjectCode;
+    readonly message: string;
+    readonly ref?: {
+        readonly kind: 'demo' | 'local';
+        readonly id: string;
+        readonly name: string;
+        readonly source: 'demo' | 'local';
+    };
+    readonly needsContent?: boolean;
+}
+
+/** Эпоха сессии: инвалидируется logout/сменой пользователя. */
+let sessionEpoch = 0;
+
+/** Инвалидировать доверенный контекст. */
+function bumpSessionEpoch(): void {
+    sessionEpoch += 1;
+}
+
+/**
+ * Guarded application API для результатов async-операций.
+ * Guard создаётся ДО первого await; после logout/смены пользователя/проекта
+ * `isCurrent` и все apply-методы возвращают false. Guard одноразовый.
+ */
+export interface SessionGuard {
+    /** Актуален ли контекст (до consume и без смены epoch). */
+    readonly isCurrent: () => boolean;
+    /** Применить graph (serverProjectId = null). */
+    readonly applyGraph: (graph: ProjectGraph, statusKey?: TranslationKey) => boolean;
+    /** Атомарно применить graph + serverProjectId. */
+    readonly applyProject: (
+        graph: ProjectGraph,
+        serverProjectId: string | null,
+        statusKey?: TranslationKey,
+    ) => boolean;
+    /** Применить background к текущему graph. */
+    readonly applyBackground: (background: Background, image: HTMLImageElement | HTMLCanvasElement) => boolean;
+    /** Запомнить serverProjectId. */
+    readonly applyServerProjectId: (id: string | null) => boolean;
+    /** Применить растровое изображение подложки. */
+    readonly applyBackgroundImage: (image: HTMLImageElement | HTMLCanvasElement | null) => boolean;
+}
+
+/**
+ * Создать guard для async-операции. Вызывать до первого `await`.
+ * @returns Одноразовый session guard.
+ */
+export function beginSessionGuard(): SessionGuard {
+    const epoch = sessionEpoch;
+    let consumed = false;
+    const isCurrent = (): boolean => !consumed && epoch === sessionEpoch;
+    const consume = (): boolean => {
+        if (!isCurrent() || readOnlyMode) {
+            return false;
+        }
+        consumed = true;
+        return true;
+    };
+    const applyProject = (
+        graph: ProjectGraph,
+        serverProjectId: string | null,
+        statusKey: TranslationKey = 'status.projectLoaded',
+    ): boolean => {
+        const parsed = ProjectGraphSchema.safeParse(graph);
+        if (!parsed.success) {
+            return false;
+        }
+        if (!consume()) {
+            return false;
+        }
+        runtime.setState((state) => ({
+            ...commitGraph(state, parsed.data),
+            serverProjectId,
+            activeProjectRole: null,
+            activeProjectSource: serverProjectId === null ? null : 'server',
+            backgroundImage: null,
+            selectedNodeId: null,
+            selectedRoomId: null,
+            selectedEdgeId: null,
+            roomDraft: [],
+            scaleDraft: null,
+            cableDraft: null,
+            statusKey,
+        }));
+        bumpSessionEpoch();
+        return true;
+    };
+    return {
+        isCurrent,
+        applyGraph: (graph, statusKey) => applyProject(graph, null, statusKey),
+        applyProject,
+        applyBackground: (background, image) => {
+            const state = runtime.getState();
+            const parsed = ProjectGraphSchema.safeParse({
+                ...state.graph,
+                floorPlan: { ...state.graph.floorPlan, background },
+            });
+            if (!parsed.success) {
+                return false;
+            }
+            if (!consume()) {
+                return false;
+            }
+            runtime.setState((current) => ({
+                ...commitGraph(current, parsed.data),
+                backgroundImage: image,
+                roomDraft: [],
+                scaleDraft: null,
+            }));
+            bumpSessionEpoch();
+            return true;
+        },
+        applyServerProjectId: (id) => {
+            if (!consume()) {
+                return false;
+            }
+            runtime.setState({ serverProjectId: id });
+            return true;
+        },
+        applyBackgroundImage: (image) => {
+            if (!consume()) {
+                return false;
+            }
+            runtime.setState({ backgroundImage: image });
+            return true;
+        },
+    };
+}
+
+useAuthStore.subscribe((state, previous) => {
+    if (state.user?.id !== previous.user?.id || state.user?.role !== previous.user?.role) {
+        bumpSessionEpoch();
+    }
+});
+
+/**
+ * Применить доверенный граф. Не экспортируется как публичный API:
+ * вызывается только openProject после проверки источника/роли/сессии.
+ * @param graph Граф.
+ * @param meta Проверенные роль/источник/имя.
+ * @param epoch Эпоха сессии на момент начала операции.
+ * @returns Результат.
+ */
+function applyLoadedGraph(
+    graph: ProjectGraph,
+    meta: { name?: string; role: UserRole | null; source: ActiveProjectSource },
+    epoch: number,
+): OpenProjectResult {
+    const parsed = ProjectGraphSchema.safeParse(
+        meta.name === undefined ? graph : { ...graph, name: meta.name },
+    );
+    if (!parsed.success) {
+        return { ok: false, code: 'invalid', message: 'Некорректный граф проекта.' };
+    }
+    if (epoch !== sessionEpoch) {
+        return { ok: false, code: 'stale-session', message: 'Сессия изменилась; загрузка отменена.' };
+    }
+    runtime.setState((state) => ({
+        ...commitGraph(state, parsed.data),
         serverProjectId: null,
+        activeProjectRole: meta.role,
+        activeProjectSource: meta.source,
         backgroundImage: null,
         selectedNodeId: null,
         selectedRoomId: null,
@@ -724,11 +1203,95 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         scaleDraft: null,
         cableDraft: null,
         statusKey: 'status.projectLoaded',
-    })),
+    }));
+    bumpSessionEpoch();
+    return { ok: true, code: 'ok', message: 'Проект открыт.' };
+}
 
-    setServerProjectId: (serverProjectId) => set({ serverProjectId }),
-    setStatus: (statusKey) => set({ statusKey }),
-}));
+/**
+ * Единственный публичный путь доверенного открытия проекта (UI-05).
+ * Роль/источник выводятся из auth/local repository, а не из аргументов UI.
+ * @param selection Выбор проекта без graph/role/source.
+ * @returns Результат.
+ */
+export function openProject(selection: ProjectSelection): OpenProjectResult {
+    const catalog = selection.kind === 'demo'
+        ? DEMO_PROJECTS.find((project) => (project.id as string) === selection.demoId)
+        : undefined;
+    const parsedSelection = parseProjectSelection(selection);
+    if (parsedSelection === null && catalog === undefined) {
+        return { ok: false, code: 'invalid', message: 'Некорректный выбор проекта.' };
+    }
+    const epoch = sessionEpoch;
+
+    if (selection.kind === 'server') {
+        return {
+            ok: false,
+            code: 'deferred-server',
+            message: 'Серверные проекты отложены до отдельного решения PO (PRE-AUTH-01).',
+        };
+    }
+
+    if (selection.kind === 'demo') {
+        const demoId = selection.demoId;
+        const graph = catalog === undefined
+            ? createEmptyProjectGraph(`Demo ${demoId}`)
+            : catalog.createGraph();
+        const user = useAuthStore.getState().user;
+        const applied = applyLoadedGraph(
+            graph,
+            { role: user?.role ?? null, source: 'demo' },
+            epoch,
+        );
+        if (!applied.ok) {
+            return applied;
+        }
+        return {
+            ...applied,
+            code: catalog === undefined ? 'needs-content' : 'ok',
+            message: catalog === undefined
+                ? 'Demo-проект без содержимого: добавьте элементы.'
+                : 'Demo-проект открыт.',
+            needsContent: catalog === undefined,
+            ref: {
+                kind: 'demo',
+                id: selection.demoId,
+                name: graph.name,
+                source: 'demo',
+            },
+        };
+    }
+
+    const user = useAuthStore.getState().user;
+    if (user === null) {
+        return { ok: false, code: 'forbidden', message: 'Локальный проект доступен только владельцу.' };
+    }
+    if (user.role === 'client') {
+        return { ok: false, code: 'forbidden', message: 'Роль client не может открывать локальный проект.' };
+    }
+    const record = findLocalProject(user.id, selection.localId);
+    if (record === null) {
+        return { ok: false, code: 'not-found', message: 'Локальный проект не найден.' };
+    }
+    const applied = applyLoadedGraph(
+        record.graph,
+        { name: record.name, role: record.role, source: 'local' },
+        epoch,
+    );
+    if (!applied.ok) {
+        return applied;
+    }
+    return {
+        ...applied,
+        message: 'Локальный проект открыт.',
+        ref: {
+            kind: 'local',
+            id: selection.localId,
+            name: record.name,
+            source: 'local',
+        },
+    };
+}
 
 /**
  * Перевести точку из пикселей в метры через масштаб плана.

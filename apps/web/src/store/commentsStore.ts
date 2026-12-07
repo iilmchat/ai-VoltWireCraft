@@ -48,6 +48,22 @@ export interface CommentsState {
     setFilter: (filter: CommentFilter) => void;
     /** Открыть/закрыть панель. */
     setDrawerOpen: (open: boolean) => void;
+    /** Сбросить журнал и закрыть панель (logout, UI-04). */
+    resetSession: () => void;
+}
+
+/**
+ * Клиентский режим комментариев (UI-03 / PO 14.4 A):
+ * client может добавлять, но не resolve/reopen/delete.
+ */
+let resolveLocked = false;
+
+/**
+ * Заблокировать resolve/reopen для client.
+ * @param value true для client.
+ */
+export function setCommentResolveLocked(value: boolean): void {
+    resolveLocked = value;
 }
 
 /**
@@ -72,14 +88,15 @@ export const useCommentsStore = create<CommentsState>((set) => ({
             },
         ],
     })),
-    resolveComment: (id) => set((state) => ({
+    resolveComment: (id) => set((state) => (resolveLocked ? {} : {
         comments: state.comments.map((comment) =>
             comment.id === id ? { ...comment, status: 'resolved' } : comment),
     })),
-    reopenComment: (id) => set((state) => ({
+    reopenComment: (id) => set((state) => (resolveLocked ? {} : {
         comments: state.comments.map((comment) =>
             comment.id === id ? { ...comment, status: 'open' } : comment),
     })),
     setFilter: (filter) => set({ filter }),
     setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
+    resetSession: () => set({ comments: [], filter: 'open', drawerOpen: false }),
 }));

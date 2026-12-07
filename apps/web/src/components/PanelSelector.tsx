@@ -8,6 +8,7 @@ import type { TranslationKey } from '../i18n/index.js';
 import { getPanels, resolveActivePanelId } from '../lib/panelHierarchy.js';
 import type { PanelRole } from '../lib/panelHierarchy.js';
 import { useEditorStore } from '../store/editorStore.js';
+import { useEditorSnapshot } from '../hooks/useEditorSnapshot.js';
 import { useUiStore } from '../store/uiStore.js';
 import type { WorkspaceView } from '../store/uiStore.js';
 
@@ -28,7 +29,7 @@ const ROLE_KEYS: Readonly<Record<PanelRole, TranslationKey>> = {
  */
 export function PanelSelector({ activeView }: { activeView: WorkspaceView }) {
     const { t } = useI18n();
-    const graph = useEditorStore((state) => state.graph);
+    const { graph } = useEditorSnapshot();
     const activePanelId = useUiStore((state) => state.activePanelId);
     const setActivePanelId = useUiStore((state) => state.setActivePanelId);
 
@@ -53,8 +54,8 @@ export function PanelSelector({ activeView }: { activeView: WorkspaceView }) {
     };
 
     return (
-        <div className="flex shrink-0 items-center gap-2 border-b border-slate-700 bg-slate-900/70 px-4 py-1.5">
-            <span className="text-xs text-slate-400">{t('panelSelector.title')}</span>
+        <div className="flex shrink-0 items-center gap-2 border-b border-outline-variant bg-surface-container/70 px-4 py-1.5">
+            <span className="text-xs text-on-surface-variant">{t('panelSelector.title')}</span>
             <div className="flex flex-wrap gap-1" role="group" aria-label={t('panelSelector.title')}>
                 {panels.map((panel) => {
                     const selected = panel.node.id === resolvedId;
@@ -67,7 +68,7 @@ export function PanelSelector({ activeView }: { activeView: WorkspaceView }) {
                             className={`rounded border px-2.5 py-1 text-xs ${
                                 selected
                                     ? 'border-sky-400 bg-sky-950/60 text-sky-200'
-                                    : 'border-slate-600 text-slate-300 hover:bg-slate-800'
+                                    : 'border-outline text-on-surface-variant hover:bg-surface-container-high'
                             }`}
                         >
                             {panel.node.label}
@@ -77,7 +78,7 @@ export function PanelSelector({ activeView }: { activeView: WorkspaceView }) {
                 })}
             </div>
             {active !== undefined && (
-                <span className="hidden text-[11px] text-slate-500 lg:inline">
+                <span className="hidden text-[11px] text-outline lg:inline">
                     {active.parentPanelId === null
                         ? t('panelSelector.root')
                         : t('panelSelector.child')}

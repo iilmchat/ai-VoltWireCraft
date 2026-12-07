@@ -4,6 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#15121B" />
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem('voltwirecraft.theme') || 'system';
+          var dark = mode === 'dark' || (mode === 'system'
+            && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', dark ? '#15121B' : '#FEF7FF');
+        } catch (e) { /* private mode: default dark */ }
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg" />
     <link rel="icon" href="/brand/favicon.ico" sizes="32x32" />
     <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />

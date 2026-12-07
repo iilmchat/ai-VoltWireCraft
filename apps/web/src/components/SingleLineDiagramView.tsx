@@ -1,6 +1,7 @@
 // © 2026 RuChating (iilmchat) · VoltWireCraft v0.6.0
 import type { GraphEdge, GraphNode, NodeKind, ProjectGraph } from '@voltwirecraft/shared/graph.schema.js';
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useI18n } from '../i18n/index.js';
 import { downloadPdfAsync, downloadPngAsync, downloadSvgAsync } from '../lib/diagramExport.js';
 import {
@@ -9,6 +10,7 @@ import {
     resolveActivePanelId,
 } from '../lib/panelHierarchy.js';
 import { useCalculationStore } from '../store/calculationStore.js';
+import { useEditorSnapshot } from '../hooks/useEditorSnapshot.js';
 import { useEditorStore } from '../store/editorStore.js';
 import { useUiStore } from '../store/uiStore.js';
 
@@ -278,7 +280,7 @@ function truncate(text: string, maxLength: number): string {
  */
 export function SingleLineDiagramView(): React.JSX.Element {
     const { t } = useI18n();
-    const graph = useEditorStore((state) => state.graph);
+    const { graph } = useEditorSnapshot();
     const selectedNodeId = useEditorStore((state) => state.selectedNodeId);
     const selectedEdgeId = useEditorStore((state) => state.selectedEdgeId);
     const selectNode = useEditorStore((state) => state.selectNode);
@@ -286,6 +288,8 @@ export function SingleLineDiagramView(): React.JSX.Element {
     const shortCircuit = useCalculationStore((state) => state.shortCircuit);
     const activePanelId = useUiStore((state) => state.activePanelId);
     const svgRef = useRef<SVGSVGElement | null>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const [zoom, setZoom] = useState(1);
 
     // Схема активного щита: тот же граф плюс узлы смежных щитов для магистралей.
     const resolvedPanelId = resolveActivePanelId(graph, activePanelId);
@@ -339,6 +343,37 @@ export function SingleLineDiagramView(): React.JSX.Element {
         }
     };
 
+    /** UI-07: arrows scroll, +/- zoom, 0 reset для однолинейной схемы. */
+    const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+        const key = event.key;
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '=', '-', '_', '0'].includes(key)) {
+            return;
+        }
+        event.preventDefault();
+        if (key === '0') {
+            setZoom(1);
+            return;
+        }
+        if (key === '+' || key === '=' || key === '-' || key === '_') {
+            setZoom((current) => Math.min(3, Math.max(0.5, current * (key === '+' || key === '=' ? 1.2 : 0.8))));
+            return;
+        }
+        const element = scrollRef.current;
+        if (element === null) {
+            return;
+        }
+        const step = 40;
+        if (key === 'ArrowLeft') {
+            element.scrollLeft -= step;
+        } else if (key === 'ArrowRight') {
+            element.scrollLeft += step;
+        } else if (key === 'ArrowUp') {
+            element.scrollTop -= step;
+        } else {
+            element.scrollTop += step;
+        }
+    };
+
     return (
         <section className="flex h-full min-h-0 flex-col bg-slate-950 text-slate-100">
             <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-slate-700 px-4 py-3">
@@ -352,6 +387,7 @@ export function SingleLineDiagramView(): React.JSX.Element {
                 )}
                 <button
                     type="button"
+                    data-touch-target
                     disabled={isEmpty}
                     onClick={handleExportSvg}
                     className="rounded border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
@@ -360,6 +396,7 @@ export function SingleLineDiagramView(): React.JSX.Element {
                 </button>
                 <button
                     type="button"
+                    data-touch-target
                     disabled={isEmpty}
                     onClick={handleExportPng}
                     className="rounded border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
@@ -368,6 +405,7 @@ export function SingleLineDiagramView(): React.JSX.Element {
                 </button>
                 <button
                     type="button"
+                    data-touch-target
                     disabled={isEmpty}
                     onClick={handleExportPdf}
                     className="rounded border border-slate-600 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800 disabled:opacity-40"
@@ -379,12 +417,20 @@ export function SingleLineDiagramView(): React.JSX.Element {
             {isEmpty ? (
                 <p className="p-6 text-sm text-slate-400">{t('sld.empty')}</p>
             ) : (
-                <div className="min-h-0 flex-1 overflow-auto p-4">
+                <div
+                    ref={scrollRef}
+                    tabIndex={0}
+                    role="region"
+                    aria-label={t('sld.title')}
+                    data-sld-region
+                    onKeyDown={handleKeyDown}
+                    className="min-h-0 flex-1 overflow-auto p-4 outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+                >
                     <svg
                         ref={svgRef}
                         xmlns="http://www.w3.org/2000/svg"
-                        width={layout.width}
-                        height={layout.height}
+                        width={layout.width * zoom}
+                        height={layout.height * zoom}
                         viewBox={`0 0 ${layout.width} ${layout.height}`}
                         className="block"
                     >

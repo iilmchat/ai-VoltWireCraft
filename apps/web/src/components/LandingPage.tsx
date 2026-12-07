@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { useI18n } from '../i18n/index.js';
 import type { TranslationKey } from '../i18n/index.js';
 import { DEMO_PROJECTS } from '../lib/demoProjects.js';
-import type { DemoProjectId } from '../lib/demoProjects.js';
+import type { DemoCatalogId } from '../lib/demoProjects.js';
 import { useUiStore } from '../store/uiStore.js';
 import type { ThemeMode } from '../store/uiStore.js';
 
@@ -149,7 +149,7 @@ export function LandingPage({
     onLoadDemo,
 }: {
     onOpenEditor: () => void;
-    onLoadDemo: (id: DemoProjectId) => void;
+    onLoadDemo: (id: DemoCatalogId) => void;
 }) {
     const { t } = useI18n();
     const themeMode = useUiStore((state) => state.themeMode);
@@ -165,7 +165,7 @@ export function LandingPage({
     };
 
     /** Загрузить шаблон и открыть редактор. */
-    const handleOpenDemo = (id: DemoProjectId): void => {
+    const handleOpenDemo = (id: DemoCatalogId): void => {
         onLoadDemo(id);
         onOpenEditor();
     };

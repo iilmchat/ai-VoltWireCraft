@@ -20,8 +20,8 @@ import type {
 } from '@voltwirecraft/shared/graph.schema.js';
 import type { TranslationKey } from '../i18n/index.js';
 
-/** Идентификатор эталонного проекта золотого датасета. */
-export type DemoProjectId =
+/** Идентификатор эталонного проекта золотого датасета (static catalog). */
+export type DemoCatalogId =
     | 'studio-230v'
     | 'apartment-3room-400v'
     | 'house-bath-80m'
@@ -36,7 +36,7 @@ export type DemoSupply = '230' | '400';
 /** Описание эталонного проекта. */
 export interface DemoProjectDefinition {
     /** Стабильный идентификатор кейса. */
-    id: DemoProjectId;
+    id: DemoCatalogId;
     /** Ключ названия в i18n. */
     nameKey: TranslationKey;
     /** Ключ краткого описания в i18n. */
@@ -606,7 +606,7 @@ export const DEMO_PROJECTS: readonly DemoProjectDefinition[] = [
  * @returns Описание кейса.
  * @throws Если кейс с таким идентификатором не существует.
  */
-export function getDemoProject(id: DemoProjectId): DemoProjectDefinition {
+export function getDemoProject(id: DemoCatalogId): DemoProjectDefinition {
     const found = DEMO_PROJECTS.find((project) => project.id === id);
     if (found === undefined) {
         throw new Error(`Неизвестный демо-проект: ${id}`);
